@@ -1,2 +1,5 @@
 customtkinter
 psutil
+numpy
+scipy
+scikit-learn

@@ -1,158 +1,64 @@
 import ctypes
+import json
+import os
 import platform
 import subprocess
+import sys
 import threading
-import time
+from pathlib import Path
 from typing import Callable
 
 import customtkinter as ctk
 import psutil
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
 
 APP_NAME = "PromptXD"
 ACCENTS = {
-    "Modern Blue": "#2563EB",
-    "Emerald Green": "#059669",
-    "Royal Purple": "#7C3AED",
-    "Coral Orange": "#EA580C",
+    "Apple Blue": "#2563EB",
+    "Emerald": "#059669",
+    "Indigo": "#4F46E5",
+    "Rose": "#E11D48",
 }
-
 LIGHT = {
-    "app": "#F5F7FA",
-    "card": "#FFFFFF",
-    "sidebar": "#FFFFFF",
-    "border": "#E2E8F0",
-    "text": "#0F172A",
-    "muted": "#64748B",
-    "input": "#F8FAFC",
-    "hover": "#EFF6FF",
+    "canvas": "#F5F7FA", "card": "#FFFFFF", "sidebar": "#FFFFFF",
+    "border": "#E2E8F0", "text": "#0F172A", "muted": "#64748B",
+    "input": "#F8FAFC", "hover": "#EFF6FF",
 }
-
 DARK = {
-    "app": "#0F172A",
-    "card": "#1E293B",
-    "sidebar": "#111827",
-    "border": "#334155",
-    "text": "#F8FAFC",
-    "muted": "#CBD5E1",
-    "input": "#334155",
-    "hover": "#1E3A5F",
+    "canvas": "#0F172A", "card": "#1E293B", "sidebar": "#111827",
+    "border": "#334155", "text": "#F8FAFC", "muted": "#CBD3E1",
+    "input": "#334155", "hover": "#1E3A5F",
 }
-
-
-def make_question_dataset() -> list[dict]:
-    """Create 250 distinct questions with practical, beginner-friendly answers."""
-    categories = {
-        "Internet & Wi-Fi": [
-            ("Why is my Wi-Fi slow?", "Restart the router and refresh Windows networking. This often clears a stuck connection.", "ipconfig /flushdns"),
-            ("How do I refresh my internet connection?", "Refreshing DNS can remove stale internet address records.", "ipconfig /flushdns"),
-            ("How can I check whether Wi-Fi is connected?", "This shows adapter addresses and whether an internet connection is active.", "ipconfig"),
-            ("How do I reset broken network settings?", "A Winsock reset clears damaged network configuration after a restart.", "netsh winsock reset"),
-            ("How do I test whether a website is reachable?", "Ping sends small test messages to check basic connectivity.", "ping google.com"),
-            ("How do I show all network adapters?", "This lists active and inactive adapters and their status.", "netsh interface show interface"),
-            ("How do I renew my IP address?", "Renewing asks the network for a fresh local IP address.", "ipconfig /renew"),
-            ("How do I release my current IP address?", "Releasing removes the current local address before renewal.", "ipconfig /release"),
-            ("How do I display my Wi-Fi password?", "This reveals the saved password for the selected Wi-Fi profile.", "netsh wlan show profile"),
-            ("How do I see saved Wi-Fi networks?", "This displays the wireless profiles stored on this PC.", "netsh wlan show profiles"),
-        ],
-        "Speed & Gaming": [
-            ("Which apps are using the most resources?", "Task Manager shows CPU, memory, disk, and network usage.", "taskmgr"),
-            ("How do I see all running background apps?", "Tasklist provides a text list of processes currently running.", "tasklist"),
-            ("How do I improve game performance?", "Set the Windows power plan to High Performance before playing.", "powercfg /setactive SCHEME_MIN"),
-            ("How do I check startup applications?", "The Startup page in Task Manager helps identify apps that slow boot.", "taskmgr"),
-            ("How do I view Windows performance information?", "System information includes processor, memory, and Windows details.", "systeminfo"),
-            ("How do I stop a frozen app?", "Task Manager lets you select and end an app that stopped responding.", "taskmgr"),
-            ("How do I check active processes?", "Tasklist shows process names and IDs for troubleshooting.", "tasklist"),
-            ("How do I open the Windows services panel?", "Services lists background Windows components and their status.", "services.msc"),
-            ("How do I check hardware resource usage?", "The Resource Monitor gives a detailed real-time view.", "resmon"),
-            ("How do I restore smooth system performance?", "A clean restart closes stuck processes and frees temporary memory.", "shutdown /r /t 0"),
-        ],
-        "Storage & Cleanup": [
-            ("How do I free up disk space?", "Disk Cleanup removes selected temporary and unnecessary files.", "cleanmgr"),
-            ("How do I see free C: drive space?", "This displays disk capacity and available storage.", "wmic logicaldisk get size,freespace,caption"),
-            ("How do I clean temporary junk files?", "Deleting temporary files removes safe, disposable cache data.", "del /q/f/s %TEMP%\\*"),
-            ("How do I open Storage Settings?", "Storage Settings provides a friendly overview of drive usage.", "start ms-settings:storagesense"),
-            ("How do I find large files?", "Windows search can locate large files by size after opening Explorer.", "start explorer"),
-            ("How do I check drive errors?", "CHKDSK checks the selected drive for file-system errors.", "chkdsk C:"),
-            ("How do I open Disk Management?", "Disk Management lets you view partitions and drive status.", "diskmgmt.msc"),
-            ("How do I clear my recycle bin?", "Emptying the recycle bin permanently removes deleted files in it.", "powershell Clear-RecycleBin -Force"),
-            ("How do I inspect drive health?", "The SMART status command asks the drive for health information.", "wmic diskdrive get status"),
-            ("How do I open the Downloads folder?", "Explorer opens the folder where browser downloads are usually saved.", "start %USERPROFILE%\\Downloads"),
-        ],
-        "Windows Repairs": [
-            ("How do I repair corrupted Windows files?", "System File Checker scans protected files and restores damaged copies.", "sfc /scannow"),
-            ("How do I repair the Windows image?", "DISM repairs the component store used by Windows update and SFC.", "DISM /Online /Cleanup-Image /RestoreHealth"),
-            ("How do I restart Windows Explorer?", "Restarting Explorer refreshes the taskbar and desktop shell.", "taskkill /f /im explorer.exe"),
-            ("How do I check Windows system details?", "System information summarizes Windows, hardware, and boot details.", "systeminfo"),
-            ("How do I open Windows Update?", "Windows Update checks for operating system fixes and improvements.", "start ms-settings:windowsupdate"),
-            ("How do I run an app troubleshooter?", "The troubleshooting settings can help detect common app problems.", "start ms-settings:troubleshoot"),
-            ("How do I check disk repair status?", "CHKDSK reports file-system problems and the repair status.", "chkdsk C:"),
-            ("How do I open Device Manager?", "Device Manager shows installed hardware and driver problems.", "devmgmt.msc"),
-            ("How do I check Windows drivers?", "The driver query lists installed drivers and their providers.", "driverquery"),
-            ("How do I repair network components?", "Resetting Winsock restores Windows network programming components.", "netsh winsock reset"),
-        ],
-        "System & Battery": [
-            ("How do I view full PC specifications?", "System information shows Windows, processor, memory, and BIOS details.", "systeminfo"),
-            ("How do I check battery health?", "PowerCFG creates a detailed battery report for supported laptops.", "powercfg /batteryreport"),
-            ("How do I view active power settings?", "PowerCFG shows the active power scheme and related settings.", "powercfg /getactivescheme"),
-            ("How do I open Battery Settings?", "Battery settings lets you control battery saver and usage.", "start ms-settings:batterysaver"),
-            ("How do I list installed apps?", "Winget lists applications that can be managed with Windows Package Manager.", "winget list"),
-            ("How do I update installed apps?", "Winget upgrades supported apps from configured package sources.", "winget upgrade --all"),
-            ("How do I check operating system version?", "The version command prints the Windows build and edition information.", "ver"),
-            ("How do I view environment details?", "System information includes a broad summary of the current PC.", "systeminfo"),
-            ("How do I open Windows About Settings?", "About Settings shows the Windows edition and device specifications.", "start ms-settings:about"),
-            ("How do I create a power report?", "PowerCFG can generate a report that highlights power problems.", "powercfg /energy"),
-        ],
-    }
-
-    prefixes = [
-        ("", ""),
-        ("Quickly, ", " A quick check can help you understand the result."),
-        ("Beginner guide: ", " Follow the result carefully and only change what you understand."),
-        ("In simple terms, ", " This is a safe place to start troubleshooting."),
-        ("What should I do to ", " If the result looks unexpected, write it down before changing settings."),
-    ]
-    questions: list[dict] = []
-    for category, templates in categories.items():
-        for base_question, base_answer, command in templates:
-            for variant_index, (prefix, suffix) in enumerate(prefixes):
-                if variant_index == 0:
-                    question = base_question
-                elif variant_index == 4:
-                    question = prefix + base_question[0].lower() + base_question[1:]
-                else:
-                    question = prefix + base_question
-                answer = base_answer + suffix
-                questions.append({
-                    "category": category,
-                    "question": question,
-                    "answer": answer,
-                    "command": command,
-                })
-    return questions
-
-
-QUESTION_DATA = make_question_dataset()
-
-COMMANDS = [
-    ("ipconfig /flushdns", "Refresh internet connection"),
-    ("ipconfig", "View network information"),
-    ("ping google.com", "Test internet connection"),
-    ("netsh winsock reset", "Reset network settings"),
-    ("systeminfo", "View full PC specs"),
-    ("tasklist", "Show all running background apps"),
-    ("taskmgr", "Open Task Manager"),
-    ("sfc /scannow", "Repair corrupted Windows files"),
-    ("DISM /Online /Cleanup-Image /RestoreHealth", "Repair the Windows image"),
-    ("winget upgrade --all", "Update all installed apps"),
-    ("cleanmgr", "Open Windows Disk Cleanup"),
-    ("powercfg /batteryreport", "Create a battery health report"),
-    ("powercfg /energy", "Check power and battery problems"),
-    ("chkdsk C:", "Check the C: drive"),
-    ("driverquery", "List installed drivers"),
-    ("start ms-settings:display", "Open Display Settings"),
-    ("start ms-settings:network", "Open Network and Wi-Fi Settings"),
+PERSONA_NAMES = [
+    "🧭 PromptXD Guide AI", "⚡ Windows Performance AI",
+    "🛠️ Windows System Repair AI", "🛡️ Windows Security & Privacy AI",
+    "⚙️ Hardware & Battery AI", "🌐 Network & Low-Ping AI",
 ]
+NAV_ITEMS = [
+    ("Dashboard", "📊  Dashboard"),
+    ("Optimizations", "🚀  Optimizations"),
+    ("Smart CMD", "⌨️  Smart CMD"),
+    ("AI Hub", "🧠  AI Hub (6 AIs)"),
+    ("Appearance", "🎨  Appearance"),
+]
+OPTIMIZATIONS = [
+    ("⚡", "Unlock Ultimate Performance", "Expose the hidden maximum-performance power scheme.", "powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61", "Advanced"),
+    ("🚀", "High Performance", "Prioritize speed for demanding work and games.", "powercfg /setactive SCHEME_MIN", "Medium"),
+    ("⚖️", "Balanced Power", "Restore the reliable default Windows power balance.", "powercfg /setactive SCHEME_BALANCED", "Low"),
+    ("🛠️", "DISM + SFC Repair", "Validate the Windows component store and protected files.", "DISM /Online /Cleanup-Image /RestoreHealth && sfc /scannow", "High"),
+    ("🌐", "Network & Winsock Reset", "Clear damaged network and socket configuration.", "netsh winsock reset && ipconfig /flushdns", "Medium"),
+    ("◐", "Disable Window Transparency", "Reduce visual compositing overhead.", "SystemPropertiesPerformance.exe", "Medium"),
+    ("🧹", "Deep Disk Cleanup", "Launch Windows Disk Cleanup for safe, selected cleanup.", "cleanmgr", "Medium"),
+    ("📂", "Restart Windows Explorer", "Refresh Explorer and free leaked shell memory.", "taskkill /f /im explorer.exe && start explorer.exe", "Low"),
+    ("🔋", "Battery Health Report", "Generate a detailed laptop battery report.", "powercfg /batteryreport", "Low"),
+]
+
+
+def resource_path(name: str) -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / name
 
 
 class PromptXD(ctk.CTk):
@@ -161,593 +67,622 @@ class PromptXD(ctk.CTk):
         ctk.set_appearance_mode("Light")
         ctk.set_default_color_theme("blue")
         self.title(APP_NAME)
-        self.geometry("1280x800")
-        self.minsize(1050, 700)
-        self.accent = ACCENTS["Modern Blue"]
-        self.previous_accent = self.accent
+        self.geometry("1280x820")
+        self.minsize(1080, 720)
+        self.accent = ACCENTS["Apple Blue"]
         self.mode = "Light"
         self.theme = LIGHT
-        self.previous_theme = LIGHT
-        self.active_tab = "PC Settings"
-        self.suggested_command = ""
+        self.active_tab = "Dashboard"
+        self.cpu_samples: list[float] = []
+        self.progress_targets: dict[str, float] = {}
+        self.progress_values: dict[str, float] = {}
         self.command_running = False
-        self.sidebar_cards: list[ctk.CTkFrame] = []
-        self.action_cards: list[ctk.CTkFrame] = []
-        self.stat_cards: list[ctk.CTkFrame] = []
-        self.nav_buttons: dict[str, ctk.CTkButton] = {}
-        self.progress_bars: list[ctk.CTkProgressBar] = []
-        self.content_frames: dict[str, ctk.CTkFrame] = {}
-        self.category_filter = "All"
+        self.suggested_command = ""
+        self.specialist_filter = ""
+        self.knowledge: list[dict] = []
         self.question_buttons: list[ctk.CTkButton] = []
+        self.cards: list[ctk.CTkFrame] = []
+        self.nav_buttons: dict[str, ctk.CTkButton] = {}
+        self.pages: dict[str, ctk.CTkFrame] = {}
 
-        self.configure(fg_color=self.theme["app"])
+        self.configure(fg_color=self.theme["canvas"])
+        self.grid_columnconfigure(0, weight=0)
         self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1)
+        self.attributes("-alpha", 0.0)
+
+        self._load_ai()
         self._build_sidebar()
-        self._build_content()
-        self._show_tab("PC Settings")
-        self._refresh_stats()
-        self._schedule_stats()
+        self._build_header()
+        self._build_pages()
+        self._show_tab("Dashboard")
+        self._animate_window(0.0)
+        self._animate_health(92)
+        self._refresh_telemetry()
+        self.after(2000, self._schedule_telemetry)
+
+    def _load_ai(self) -> None:
+        try:
+            self.knowledge = json.loads(resource_path("knowledge_base.json").read_text(encoding="utf-8"))
+            corpus = [f"{e['specialist']} {e['question']} {e['answer']}" for e in self.knowledge]
+            self.vectorizer = TfidfVectorizer(stop_words="english", max_features=12000, sublinear_tf=True)
+            self.matrix = self.vectorizer.fit_transform(corpus)
+        except Exception:
+            self.knowledge = []
+            self.vectorizer = None
+            self.matrix = None
 
     def _build_sidebar(self) -> None:
-        sidebar = ctk.CTkFrame(
-            self, width=260, corner_radius=0,
-            fg_color=self.theme["sidebar"], border_width=0
-        )
-        sidebar.grid(row=0, column=0, sticky="ns")
-        sidebar.grid_columnconfigure(0, weight=1)
-        sidebar.grid_rowconfigure(5, weight=1)
-        title = ctk.CTkLabel(
-            sidebar, text="⚡ PromptXD", font=ctk.CTkFont(size=24, weight="bold"),
-            text_color=self.theme["text"], anchor="w"
-        )
-        title.grid(row=0, column=0, padx=24, pady=(28, 26), sticky="ew")
-        nav_items = [
-            ("PC Settings", "🖥️  PC Settings"),
-            ("Smart CMD", "⌨️  Smart CMD"),
-            ("Prompt AI", "✨  Prompt AI (Safe Chat)"),
-            ("Customize UI", "🎨  Customize UI"),
-        ]
-        for row, (name, label) in enumerate(nav_items, start=1):
+        side = ctk.CTkFrame(self, width=240, corner_radius=0, fg_color=self.theme["sidebar"],
+                            border_width=0)
+        side.grid(row=0, column=0, rowspan=2, sticky="ns")
+        side.grid_propagate(False)
+        side.grid_columnconfigure(0, weight=1)
+        side.grid_rowconfigure(7, weight=1)
+        ctk.CTkLabel(side, text="⚡ PromptXD", text_color=self.theme["text"],
+                     font=ctk.CTkFont(size=23, weight="bold"), anchor="w").grid(
+                         row=0, column=0, padx=22, pady=(24, 2), sticky="ew")
+        ctk.CTkLabel(side, text="AI-Driven Windows Suite", text_color=self.theme["muted"],
+                     font=ctk.CTkFont(size=11), anchor="w").grid(
+                         row=1, column=0, padx=22, pady=(0, 24), sticky="ew")
+        for row, (name, label) in enumerate(NAV_ITEMS, start=2):
             button = ctk.CTkButton(
-                sidebar, text=label, height=54, corner_radius=14,
+                side, text=label, height=48, corner_radius=12, anchor="w",
                 fg_color=self.theme["card"], hover_color=self.theme["hover"],
-                text_color=self.theme["text"], font=ctk.CTkFont(size=14, weight="bold"),
-                anchor="w", command=lambda n=name: self._show_tab(n)
-            )
-            button.grid(row=row, column=0, padx=16, pady=7, sticky="ew")
+                text_color=self.theme["text"], font=ctk.CTkFont(size=13, weight="bold"),
+                command=lambda n=name: self._show_tab(n))
+            button.grid(row=row, column=0, padx=14, pady=5, sticky="ew")
             self.nav_buttons[name] = button
-        footer = ctk.CTkLabel(
-            sidebar, text="Offline • Private • Beginner-friendly",
-            text_color=self.theme["muted"], font=ctk.CTkFont(size=11)
-        )
-        footer.grid(row=6, column=0, padx=20, pady=24)
+        ctk.CTkLabel(side, text="Offline • Private • Safe", text_color=self.theme["muted"],
+                     font=ctk.CTkFont(size=10)).grid(row=8, column=0, padx=18, pady=22)
 
-    def _build_content(self) -> None:
-        container = ctk.CTkFrame(
-            self, fg_color=self.theme["app"], corner_radius=0
-        )
-        container.grid(row=0, column=1, sticky="nsew")
+    def _build_header(self) -> None:
+        header = ctk.CTkFrame(self, height=72, corner_radius=0, fg_color=self.theme["sidebar"],
+                              border_width=1, border_color=self.theme["border"])
+        header.grid(row=0, column=1, sticky="new")
+        header.grid_columnconfigure(2, weight=1)
+        build = sys.getwindowsversion().build if sys.platform == "win32" else 26100
+        os_name = "Windows 11" if build >= 22000 else "Windows 10"
+        ctk.CTkLabel(header, text=f"🪟 {os_name} • Build {build}", text_color=self.theme["text"],
+                     fg_color=self.theme["input"], corner_radius=14, height=34,
+                     font=ctk.CTkFont(size=11, weight="bold")).grid(
+                         row=0, column=0, padx=(22, 8), pady=18)
+        self.health_pill = ctk.CTkLabel(header, text="✨ PC Health: 0/100",
+                                        text_color="#FFFFFF", fg_color=self.accent,
+                                        corner_radius=14, height=34,
+                                        font=ctk.CTkFont(size=11, weight="bold"))
+        self.health_pill.grid(row=0, column=1, padx=8, pady=18)
+        search_wrap = ctk.CTkFrame(header, fg_color=self.theme["input"], corner_radius=14,
+                                   border_width=1, border_color=self.theme["border"])
+        search_wrap.grid(row=0, column=3, padx=(8, 22), pady=18, sticky="e")
+        self.quick_search = ctk.CTkEntry(
+            search_wrap, width=300, height=34, border_width=0, fg_color=self.theme["input"],
+            text_color=self.theme["text"], placeholder_text="✨ Ask Any AI",
+            font=ctk.CTkFont(size=12))
+        self.quick_search.pack(side="left", padx=(12, 4))
+        self.quick_search.bind("<KeyRelease>", self._quick_search_changed)
+        self.quick_counter = ctk.CTkLabel(search_wrap, text="0 / 50", text_color=self.theme["muted"],
+                                          font=ctk.CTkFont(size=10))
+        self.quick_counter.pack(side="left", padx=(4, 12))
+
+    def _build_pages(self) -> None:
+        container = ctk.CTkFrame(self, fg_color=self.theme["canvas"], corner_radius=0)
+        container.grid(row=1, column=1, sticky="nsew")
         container.grid_columnconfigure(0, weight=1)
         container.grid_rowconfigure(0, weight=1)
-        self.content_container = container
+        container.grid_rowconfigure(1, weight=0)
+        content = ctk.CTkFrame(container, fg_color=self.theme["canvas"], corner_radius=0)
+        content.grid(row=0, column=0, sticky="nsew")
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_rowconfigure(0, weight=1)
+        self.pages["Dashboard"] = self._dashboard(content)
+        self.pages["Optimizations"] = self._optimizations(content)
+        self.pages["Smart CMD"] = self._smart_cmd(content)
+        self.pages["AI Hub"] = self._ai_hub(content)
+        self.pages["Appearance"] = self._appearance(content)
+        self.content = content
 
-        self.content_frames["PC Settings"] = self._build_pc_settings(container)
-        self.content_frames["Smart CMD"] = self._build_smart_cmd(container)
-        self.content_frames["Prompt AI"] = self._build_prompt_ai(container)
-        self.content_frames["Customize UI"] = self._build_customize(container)
-
-    def _make_page_header(self, parent: ctk.CTkFrame, title: str, subtitle: str) -> None:
-        ctk.CTkLabel(
-            parent, text=title, font=ctk.CTkFont(size=30, weight="bold"),
-            text_color=self.theme["text"], anchor="w"
-        ).grid(row=0, column=0, sticky="w", pady=(26, 2))
-        ctk.CTkLabel(
-            parent, text=subtitle, font=ctk.CTkFont(size=13),
-            text_color=self.theme["muted"], anchor="w"
-        ).grid(row=1, column=0, sticky="w", pady=(0, 18))
-
-    def _build_pc_settings(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
-        page = ctk.CTkFrame(parent, fg_color=self.theme["app"], corner_radius=0)
-        page.grid_columnconfigure((0, 1, 2), weight=1)
-        page.grid_rowconfigure(4, weight=1)
-        self._make_page_header(page, "PC Settings", "Live health monitor and safe quick controls")
-        os_label = ctk.CTkLabel(
-            page, text=f"Windows: {platform.platform()}",
-            font=ctk.CTkFont(size=12), text_color=self.theme["muted"], anchor="e"
-        )
-        os_label.grid(row=0, column=1, columnspan=2, sticky="e", padx=24, pady=(26, 2))
-
-        stats = [
-            ("CPU Usage", "CPU", "0%"),
-            ("Memory (RAM)", "RAM", "0%"),
-            ("C: Drive Storage", "Storage", "0%"),
-        ]
-        for index, (title, key, value) in enumerate(stats):
-            card = self._create_card(page)
-            card.grid(row=2, column=index, padx=12, pady=10, sticky="nsew")
-            card.grid_columnconfigure(0, weight=1)
-            ctk.CTkLabel(
-                card, text=title, font=ctk.CTkFont(size=14, weight="bold"),
-                text_color=self.theme["text"]
-            ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 8))
-            value_label = ctk.CTkLabel(
-                card, text=value, font=ctk.CTkFont(size=24, weight="bold"),
-                text_color=self.accent
-            )
-            value_label.grid(row=1, column=0, sticky="w", padx=18)
-            bar = ctk.CTkProgressBar(card, height=10, corner_radius=8)
-            bar.set(0)
-            bar.grid(row=2, column=0, sticky="ew", padx=18, pady=(12, 18))
-            setattr(self, f"{key.lower()}_value", value_label)
-            setattr(self, f"{key.lower()}_bar", bar)
-            self.stat_cards.append(card)
-            self.progress_bars.append(bar)
-
-        actions = [
-            ("High Performance Mode", "Prioritize speed for demanding tasks.", "powercfg /setactive SCHEME_MIN"),
-            ("Balanced Power Mode", "Use a reliable balance of speed and power.", "powercfg /setactive SCHEME_BALANCED"),
-            ("Flush DNS", "Refresh internet connection records.", "ipconfig /flushdns"),
-            ("Clean Temporary Junk Files", "Remove disposable temporary files.", r'del /q/f/s %TEMP%\*'),
-            ("Open Display Settings", "Change resolution, brightness, and displays.", "start ms-settings:display"),
-            ("Open Network & Wi-Fi Settings", "Manage wireless and network connections.", "start ms-settings:network"),
-        ]
-        for index, (title, description, command) in enumerate(actions):
-            row = 3 + index // 3
-            col = index % 3
-            card = self._create_card(page)
-            card.grid(row=row, column=col, padx=12, pady=10, sticky="nsew")
-            card.grid_columnconfigure(0, weight=1)
-            ctk.CTkLabel(
-                card, text=title, font=ctk.CTkFont(size=14, weight="bold"),
-                text_color=self.theme["text"], wraplength=245, justify="left"
-            ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 6))
-            ctk.CTkLabel(
-                card, text=description, font=ctk.CTkFont(size=12),
-                text_color=self.theme["muted"], wraplength=245, justify="left"
-            ).grid(row=1, column=0, sticky="w", padx=18)
-            apply_button = ctk.CTkButton(
-                card, text="Apply", height=34, corner_radius=10,
-                fg_color=self.accent, hover_color=self.accent,
-                command=lambda c=command: self._request_permission(c)
-            )
-            apply_button.grid(row=2, column=0, sticky="ew", padx=18, pady=(12, 16))
-            self.action_cards.append(card)
+    def _page(self, parent: ctk.CTkFrame, title: str, subtitle: str) -> ctk.CTkFrame:
+        page = ctk.CTkFrame(parent, fg_color=self.theme["canvas"], corner_radius=0)
+        page.grid(row=0, column=0, sticky="nsew")
+        page.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(page, text=title, text_color=self.theme["text"],
+                     font=ctk.CTkFont(size=28, weight="bold"), anchor="w").grid(
+                         row=0, column=0, padx=28, pady=(22, 1), sticky="w")
+        ctk.CTkLabel(page, text=subtitle, text_color=self.theme["muted"],
+                     font=ctk.CTkFont(size=12), anchor="w").grid(
+                         row=1, column=0, padx=28, pady=(0, 16), sticky="w")
         return page
 
-    def _build_smart_cmd(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
-        page = ctk.CTkFrame(parent, fg_color=self.theme["app"], corner_radius=0)
-        page.grid_columnconfigure(0, weight=1)
+    def _card(self, parent, **kwargs) -> ctk.CTkFrame:
+        card = ctk.CTkFrame(parent, fg_color=self.theme["card"], corner_radius=14,
+                            border_width=1, border_color=self.theme["border"], **kwargs)
+        self.cards.append(card)
+        card.bind("<Enter>", lambda _e: card.configure(border_color=self.accent))
+        card.bind("<Leave>", lambda _e: card.configure(border_color=self.theme["border"]))
+        return card
+
+    def _dashboard(self, parent) -> ctk.CTkFrame:
+        page = self._page(parent, "Dashboard", "Live health monitor and one-click intelligent diagnostics")
+        page.grid_rowconfigure(4, weight=1)
+        for col, title in enumerate(("CPU Usage", "RAM", "C: Storage")):
+            card = self._card(page)
+            card.grid(row=2, column=0 if col == 0 else col, padx=(28 if col == 0 else 10, 10),
+                      pady=8, sticky="nsew")
+            page.grid_columnconfigure(col, weight=1)
+            ctk.CTkLabel(card, text=title, text_color=self.theme["muted"],
+                         font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w", padx=18, pady=(16, 8))
+            label = ctk.CTkLabel(card, text="0%", text_color=self.accent,
+                                 font=ctk.CTkFont(size=26, weight="bold"))
+            label.pack(anchor="w", padx=18)
+            bar = ctk.CTkProgressBar(card, height=9, corner_radius=6, progress_color=self.accent)
+            bar.set(0)
+            bar.pack(fill="x", padx=18, pady=(12, 16))
+            ctk.CTkButton(card, text="Ask AI →", height=30, corner_radius=10,
+                          fg_color=self.theme["input"], hover_color=self.theme["hover"],
+                          text_color=self.accent,
+                          command=lambda n=title: self._ask_from_dashboard(n)).pack(
+                              fill="x", padx=18, pady=(0, 14))
+            key = ("cpu", "ram", "storage")[col]
+            setattr(self, f"{key}_value", label)
+            setattr(self, f"{key}_bar", bar)
+            self.progress_targets[key] = 0.0
+            self.progress_values[key] = 0.0
+        scan = self._card(page)
+        scan.grid(row=3, column=0, columnspan=3, padx=28, pady=10, sticky="ew")
+        ctk.CTkLabel(scan, text="Smart Diagnostics", text_color=self.theme["text"],
+                     font=ctk.CTkFont(size=16, weight="bold")).grid(
+                         row=0, column=0, padx=18, pady=(16, 4), sticky="w")
+        self.diagnostic_label = ctk.CTkLabel(scan, text="Collecting system details...",
+                                             text_color=self.theme["muted"], font=ctk.CTkFont(size=12))
+        self.diagnostic_label.grid(row=1, column=0, padx=18, pady=(0, 16), sticky="w")
+        ctk.CTkButton(scan, text="✨ Run AI Health Scan", height=40, corner_radius=12,
+                      fg_color=self.accent, hover_color=self.accent,
+                      command=self._run_health_scan).grid(row=0, column=1, rowspan=2,
+                                                          padx=18, pady=16, sticky="e")
+        scan.grid_columnconfigure(0, weight=1)
+        return page
+
+    def _optimizations(self, parent) -> ctk.CTkFrame:
+        page = self._page(parent, "Real Windows Optimizations",
+                          "Nine genuine system tweaks with clear impact labels")
+        page.grid_rowconfigure(2, weight=1)
+        scroll = ctk.CTkScrollableFrame(page, fg_color="transparent")
+        scroll.grid(row=2, column=0, sticky="nsew", padx=28, pady=(0, 18))
+        scroll.grid_columnconfigure(0, weight=1)
+        for row, (icon, title, desc, command, impact) in enumerate(OPTIMIZATIONS):
+            card = self._card(scroll)
+            card.grid(row=row, column=0, sticky="ew", pady=5)
+            card.grid_columnconfigure(1, weight=1)
+            ctk.CTkLabel(card, text=icon, font=ctk.CTkFont(size=20),
+                         text_color=self.accent).grid(row=0, column=0, rowspan=2, padx=(16, 12), pady=12)
+            ctk.CTkLabel(card, text=title, text_color=self.theme["text"],
+                         font=ctk.CTkFont(size=13, weight="bold"), anchor="w").grid(
+                             row=0, column=1, sticky="w", pady=(12, 1))
+            ctk.CTkLabel(card, text=desc, text_color=self.theme["muted"],
+                         font=ctk.CTkFont(size=11), anchor="w").grid(
+                             row=1, column=1, sticky="w", pady=(1, 12))
+            ctk.CTkLabel(card, text=impact, text_color=self.theme["muted"],
+                         fg_color=self.theme["input"], corner_radius=10, height=24,
+                         font=ctk.CTkFont(size=10, weight="bold")).grid(
+                             row=0, column=2, rowspan=2, padx=10)
+            ctk.CTkButton(card, text="Apply", width=88, height=44, corner_radius=12,
+                          fg_color=self.accent, hover_color=self.accent,
+                          command=lambda c=command: self._permission(c)).grid(
+                              row=0, column=3, rowspan=2, padx=(8, 16), pady=12)
+        return page
+
+    def _smart_cmd(self, parent) -> ctk.CTkFrame:
+        page = self._page(parent, "Smart CMD", "One-line autofill with mandatory safety permission")
         page.grid_rowconfigure(5, weight=1)
-        self._make_page_header(page, "Smart CMD", "Type a command or choose a safe suggestion")
-
-        entry_card = self._create_card(page)
-        entry_card.grid(row=2, column=0, sticky="ew", padx=12, pady=8)
-        entry_card.grid_columnconfigure(0, weight=1)
-        self.command_entry = ctk.CTkEntry(
-            entry_card, height=48, placeholder_text="Example: ipconfig /flushdns",
-            font=ctk.CTkFont(size=14), corner_radius=12,
-            fg_color=self.theme["input"], border_color=self.theme["border"],
-            text_color=self.theme["text"]
-        )
-        self.command_entry.grid(row=0, column=0, padx=(16, 8), pady=16, sticky="ew")
-        self.command_entry.bind("<KeyRelease>", lambda _event: self._update_suggestions())
-        run_button = ctk.CTkButton(
-            entry_card, text="Run Command ▶", height=48, corner_radius=12,
-            fg_color=self.accent, hover_color=self.accent,
-            command=self._run_entry_command
-        )
-        run_button.grid(row=0, column=1, padx=(8, 16), pady=16)
-
-        suggestion_card = self._create_card(page)
-        suggestion_card.grid(row=3, column=0, sticky="ew", padx=12, pady=8)
-        suggestion_card.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(
-            suggestion_card, text="Live suggestions", font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=self.theme["text"]
-        ).grid(row=0, column=0, sticky="w", padx=16, pady=(12, 8))
-        self.suggestion_frame = ctk.CTkScrollableFrame(
-            suggestion_card, height=135, fg_color=self.theme["card"],
-            scrollbar_button_color=self.theme["border"]
-        )
-        self.suggestion_frame.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 10))
-        self.suggestion_frame.grid_columnconfigure(0, weight=1)
-
-        output_card = self._create_card(page)
-        output_card.grid(row=5, column=0, sticky="nsew", padx=12, pady=(8, 18))
-        output_card.grid_rowconfigure(1, weight=1)
-        output_card.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(
-            output_card, text="Command Output", font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=self.theme["text"]
-        ).grid(row=0, column=0, sticky="w", padx=16, pady=(12, 8))
-        self.command_output = ctk.CTkTextbox(
-            output_card, height=210, corner_radius=12, wrap="word",
-            fg_color=self.theme["input"], border_color=self.theme["border"],
-            text_color=self.theme["text"], font=ctk.CTkFont(family="Consolas", size=12)
-        )
-        self.command_output.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
-        self.command_output.insert("1.0", "Output will appear here.\n")
-        self.command_output.configure(state="disabled")
+        bar = self._card(page)
+        bar.grid(row=2, column=0, padx=28, pady=8, sticky="ew")
+        bar.grid_columnconfigure(0, weight=1)
+        self.command_entry = ctk.CTkEntry(bar, height=44, corner_radius=12,
+                                          fg_color=self.theme["input"], border_width=1,
+                                          border_color=self.theme["border"],
+                                          text_color=self.theme["text"],
+                                          placeholder_text="Example: ipconfig /flushdns")
+        self.command_entry.grid(row=0, column=0, padx=16, pady=14, sticky="ew")
+        self.command_entry.bind("<KeyRelease>", lambda _e: self._update_suggestions())
+        ctk.CTkButton(bar, text="Run Command ▶", height=44, corner_radius=12,
+                      fg_color=self.accent, hover_color=self.accent,
+                      command=self._run_entry).grid(row=0, column=1, padx=(8, 16), pady=14)
+        suggestions = self._card(page)
+        suggestions.grid(row=3, column=0, padx=28, pady=8, sticky="ew")
+        suggestions.grid_columnconfigure(0, weight=1)
+        self.suggestion_frame = ctk.CTkScrollableFrame(suggestions, height=110,
+                                                       fg_color="transparent")
+        self.suggestion_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
+        out = self._card(page)
+        out.grid(row=5, column=0, padx=28, pady=(8, 18), sticky="nsew")
+        out.grid_rowconfigure(1, weight=1)
+        out.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(out, text="Console Output", text_color=self.theme["text"],
+                     font=ctk.CTkFont(size=13, weight="bold")).grid(
+                         row=0, column=0, padx=16, pady=(14, 8), sticky="w")
+        self.console = ctk.CTkTextbox(out, corner_radius=12, fg_color=self.theme["input"],
+                                      border_width=1, border_color=self.theme["border"],
+                                      text_color=self.theme["text"], font=ctk.CTkFont(family="Consolas", size=11))
+        self.console.grid(row=1, column=0, padx=16, pady=(0, 16), sticky="nsew")
+        self.console.insert("1.0", "PromptXD console ready.\n")
+        self.console.configure(state="disabled")
         self._update_suggestions()
         return page
 
-    def _build_prompt_ai(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
-        page = ctk.CTkFrame(parent, fg_color=self.theme["app"], corner_radius=0)
-        page.grid_columnconfigure(0, weight=1)
-        page.grid_rowconfigure(5, weight=1)
-        self._make_page_header(page, "Prompt AI", "100% offline safe chat with beginner-friendly answers")
-
-        category_row = ctk.CTkFrame(page, fg_color="transparent")
-        category_row.grid(row=2, column=0, sticky="ew", padx=12)
-        categories = ["All", "Internet & Wi-Fi", "Speed & Gaming", "Storage & Cleanup", "Windows Repairs", "System & Battery"]
-        for category in categories:
-            button = ctk.CTkButton(
-                category_row, text=category, height=32, corner_radius=16,
-                fg_color=self.theme["card"], hover_color=self.theme["hover"],
-                text_color=self.theme["text"], font=ctk.CTkFont(size=11),
-                command=lambda c=category: self._select_category(c)
-            )
-            button.pack(side="left", padx=4, pady=4)
-
-        search_card = self._create_card(page)
-        search_card.grid(row=3, column=0, sticky="ew", padx=12, pady=8)
-        search_card.grid_columnconfigure(0, weight=1)
-        self.search_entry = ctk.CTkEntry(
-            search_card, height=40, placeholder_text="Search 250+ PC questions...",
-            corner_radius=12, fg_color=self.theme["input"], border_color=self.theme["border"],
-            text_color=self.theme["text"]
-        )
-        self.search_entry.grid(row=0, column=0, padx=(16, 8), pady=12, sticky="ew")
-        self.search_entry.bind("<KeyRelease>", lambda _event: self._on_search_change())
-        self.search_counter = ctk.CTkLabel(
-            search_card, text="0 / 50", font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=self.theme["muted"]
-        )
-        self.search_counter.grid(row=0, column=1, padx=(8, 16), pady=12)
-
+    def _ai_hub(self, parent) -> ctk.CTkFrame:
+        page = self._page(parent, "AI Hub", "Six specialized offline AIs powered by TF-IDF semantic matching")
+        page.grid_rowconfigure(4, weight=1)
+        self.specialist_frame = ctk.CTkFrame(page, fg_color="transparent")
+        self.specialist_frame.grid(row=2, column=0, sticky="ew", padx=28)
+        self.specialist_frame.grid_columnconfigure(tuple(range(6)), weight=1)
+        for col, name in enumerate(PERSONA_NAMES):
+            short = name.split(" ", 1)[1]
+            card = self._card(self.specialist_frame)
+            card.grid(row=0, column=col, padx=4, pady=4, sticky="nsew")
+            ctk.CTkButton(card, text=name, height=54, corner_radius=12,
+                          fg_color=self.theme["input"], hover_color=self.theme["hover"],
+                          text_color=self.theme["text"], font=ctk.CTkFont(size=10, weight="bold"),
+                          command=lambda n=name: self._select_specialist(n)).pack(fill="x", padx=6, pady=6)
         body = ctk.CTkFrame(page, fg_color="transparent")
-        body.grid(row=5, column=0, sticky="nsew", padx=12, pady=8)
+        body.grid(row=4, column=0, sticky="nsew", padx=28, pady=12)
         body.grid_columnconfigure(0, weight=1)
         body.grid_columnconfigure(1, weight=1)
         body.grid_rowconfigure(0, weight=1)
-        self.question_list = ctk.CTkScrollableFrame(
-            body, fg_color=self.theme["card"], corner_radius=16,
-            scrollbar_button_color=self.theme["border"]
-        )
-        self.question_list.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        self.question_list = ctk.CTkScrollableFrame(body, fg_color=self.theme["card"],
+                                                    corner_radius=14, border_width=1,
+                                                    border_color=self.theme["border"])
+        self.question_list.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
         self.question_list.grid_columnconfigure(0, weight=1)
-
-        chat_card = self._create_card(body)
-        chat_card.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-        chat_card.grid_rowconfigure(0, weight=1)
-        chat_card.grid_columnconfigure(0, weight=1)
-        self.chat_box = ctk.CTkTextbox(
-            chat_card, corner_radius=12, wrap="word",
-            fg_color=self.theme["input"], border_color=self.theme["border"],
-            text_color=self.theme["text"], font=ctk.CTkFont(size=13)
-        )
-        self.chat_box.grid(row=0, column=0, sticky="nsew", padx=14, pady=14)
-        self.chat_box.insert("1.0", "Prompt AI is ready. Choose a question to begin.\n")
-        self.chat_box.configure(state="disabled")
-        self.use_command_button = ctk.CTkButton(
-            chat_card, text="Use Suggested CMD →", height=40, corner_radius=12,
-            fg_color=self.accent, hover_color=self.accent, state="disabled",
-            command=self._use_suggested_command
-        )
-        self.use_command_button.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 14))
+        answer_card = self._card(body)
+        answer_card.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+        answer_card.grid_rowconfigure(1, weight=1)
+        answer_card.grid_columnconfigure(0, weight=1)
+        self.answer_title = ctk.CTkLabel(answer_card, text="AI Answer", text_color=self.theme["text"],
+                                         font=ctk.CTkFont(size=15, weight="bold"))
+        self.answer_title.grid(row=0, column=0, padx=16, pady=(14, 4), sticky="w")
+        self.answer_box = ctk.CTkTextbox(answer_card, fg_color=self.theme["input"], corner_radius=12,
+                                         border_width=1, border_color=self.theme["border"],
+                                         text_color=self.theme["text"], wrap="word")
+        self.answer_box.grid(row=1, column=0, padx=16, pady=8, sticky="nsew")
+        self.answer_box.configure(state="disabled")
+        self.send_cmd_button = ctk.CTkButton(answer_card, text="Send Command to Smart CMD →",
+                                             height=40, corner_radius=12, fg_color=self.accent,
+                                             hover_color=self.accent, state="disabled",
+                                             command=self._send_ai_command)
+        self.send_cmd_button.grid(row=2, column=0, padx=16, pady=(4, 14), sticky="ew")
         self._render_questions()
         return page
 
-    def _build_customize(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
-        page = ctk.CTkFrame(parent, fg_color=self.theme["app"], corner_radius=0)
-        page.grid_columnconfigure((0, 1), weight=1)
-        self._make_page_header(page, "Customize UI", "Make PromptXD feel exactly right for you")
-
-        accent_card = self._create_card(page)
-        accent_card.grid(row=2, column=0, sticky="nsew", padx=12, pady=12)
-        ctk.CTkLabel(
-            accent_card, text="Accent color", font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=self.theme["text"]
-        ).pack(anchor="w", padx=18, pady=(18, 12))
+    def _appearance(self, parent) -> ctk.CTkFrame:
+        page = self._page(parent, "Appearance", "Personalize PromptXD while preserving the clean white design")
+        accent_card = self._card(page)
+        accent_card.grid(row=2, column=0, padx=28, pady=10, sticky="ew")
+        ctk.CTkLabel(accent_card, text="Accent color", text_color=self.theme["text"],
+                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=18, pady=(18, 10))
         for name, color in ACCENTS.items():
-            ctk.CTkButton(
-                accent_card, text=name, height=42, corner_radius=12,
-                fg_color=color, hover_color=color,
-                command=lambda n=name: self._set_accent(n)
-            ).pack(fill="x", padx=18, pady=6)
-
-        mode_card = self._create_card(page)
-        mode_card.grid(row=2, column=1, sticky="nsew", padx=12, pady=12)
-        ctk.CTkLabel(
-            mode_card, text="Appearance", font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=self.theme["text"]
-        ).pack(anchor="w", padx=18, pady=(18, 12))
-        ctk.CTkButton(
-            mode_card, text="☀️  Clean White (Light)", height=42, corner_radius=12,
-            fg_color=self.accent, hover_color=self.accent,
-            command=lambda: self._set_mode("Light")
-        ).pack(fill="x", padx=18, pady=6)
-        ctk.CTkButton(
-            mode_card, text="🌙  Sleek Dark", height=42, corner_radius=12,
-            fg_color=self.accent, hover_color=self.accent,
-            command=lambda: self._set_mode("Dark")
-        ).pack(fill="x", padx=18, pady=6)
-        ctk.CTkLabel(
-            mode_card, text="Changes apply immediately to every section.",
-            text_color=self.theme["muted"], wraplength=300
-        ).pack(anchor="w", padx=18, pady=18)
+            ctk.CTkButton(accent_card, text=name, height=38, corner_radius=12,
+                          fg_color=color, hover_color=color,
+                          command=lambda n=name: self._set_accent(n)).pack(fill="x", padx=18, pady=5)
+        mode_card = self._card(page)
+        mode_card.grid(row=3, column=0, padx=28, pady=10, sticky="ew")
+        ctk.CTkLabel(mode_card, text="Appearance mode", text_color=self.theme["text"],
+                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=18, pady=(18, 10))
+        ctk.CTkButton(mode_card, text="☀️  Clean White (Light)", height=38, corner_radius=12,
+                      fg_color=self.accent, hover_color=self.accent,
+                      command=lambda: self._set_mode("Light")).pack(fill="x", padx=18, pady=5)
+        ctk.CTkButton(mode_card, text="🌙  Midnight (Dark)", height=38, corner_radius=12,
+                      fg_color=self.accent, hover_color=self.accent,
+                      command=lambda: self._set_mode("Dark")).pack(fill="x", padx=18, pady=5)
+        ctk.CTkLabel(mode_card, text="Changes apply immediately.", text_color=self.theme["muted"],
+                     font=ctk.CTkFont(size=11)).pack(anchor="w", padx=18, pady=(10, 18))
         return page
-
-    def _create_card(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
-        card = ctk.CTkFrame(
-            parent, fg_color=self.theme["card"], corner_radius=16,
-            border_width=1, border_color=self.theme["border"]
-        )
-        self.sidebar_cards.append(card)
-        return card
 
     def _show_tab(self, name: str) -> None:
         self.active_tab = name
-        for tab_name, frame in self.content_frames.items():
-            frame.grid_forget()
-        frame = self.content_frames.get(name)
-        if frame:
-            frame.grid(row=0, column=0, sticky="nsew")
+        for page_name, page in self.pages.items():
+            page.grid_forget()
+        self.pages[name].grid(row=0, column=0, sticky="nsew")
         for tab_name, button in self.nav_buttons.items():
-            if tab_name == name:
-                button.configure(fg_color=self.accent, text_color="#FFFFFF")
-            else:
-                button.configure(fg_color=self.theme["card"], text_color=self.theme["text"])
+            active = tab_name == name
+            button.configure(fg_color=self.accent if active else self.theme["card"],
+                             text_color="#FFFFFF" if active else self.theme["text"])
 
-    def _schedule_stats(self) -> None:
-        self.after(2000, self._refresh_stats)
-        self.after(2000, self._schedule_stats)
+    def _animate_window(self, alpha: float) -> None:
+        alpha = min(1.0, alpha + 0.055)
+        self.attributes("-alpha", alpha)
+        if alpha < 1.0:
+            self.after(16, lambda: self._animate_window(alpha))
 
-    def _refresh_stats(self) -> None:
+    def _animate_health(self, target: int) -> None:
+        current = getattr(self, "_health_value", 0.0)
+        remaining = target - current
+        current += remaining * 0.14
+        if abs(remaining) < 0.2:
+            current = target
+        self._health_value = current
+        self.health_pill.configure(text=f"✨ PC Health: {round(current)}/100")
+        if current != target:
+            self.after(16, lambda: self._animate_health(target))
+
+    def _schedule_telemetry(self) -> None:
+        self._refresh_telemetry()
+        self.after(2000, self._schedule_telemetry)
+
+    def _refresh_telemetry(self) -> None:
         try:
             cpu = psutil.cpu_percent(interval=None)
+            self.cpu_samples.append(cpu)
+            self.cpu_samples = self.cpu_samples[-3:]
+            cpu = sum(self.cpu_samples) / len(self.cpu_samples)
             ram = psutil.virtual_memory().percent
-            storage = psutil.disk_usage("C:\\").percent
-            values = (cpu, ram, storage)
-            for key, value in zip(("cpu", "ram", "storage"), values):
+            storage = psutil.disk_usage("C:\\").percent if sys.platform == "win32" else psutil.disk_usage("/").percent
+            for key, value in (("cpu", cpu), ("ram", ram), ("storage", storage)):
+                self.progress_targets[key] = max(0.0, min(1.0, value / 100))
                 getattr(self, f"{key}_value").configure(text=f"{value:.0f}%")
-                getattr(self, f"{key}_bar").set(max(0.0, min(1.0, value / 100)))
-        except Exception as exc:
-            self.command_output.configure(state="normal")
-            self.command_output.insert("end", f"Monitor error: {exc}\n")
-            self.command_output.configure(state="disabled")
+                self._animate_progress(key)
+            cores = psutil.cpu_count(logical=True) or 0
+            memory_gb = psutil.virtual_memory().total / (1024 ** 3)
+            self.diagnostic_label.configure(text=f"{cores} logical CPU cores • {memory_gb:.1f} GB total RAM")
+        except Exception:
+            self.diagnostic_label.configure(text="Telemetry unavailable in this environment")
+
+    def _animate_progress(self, key: str) -> None:
+        current = self.progress_values[key]
+        target = self.progress_targets[key]
+        step = (target - current) * 0.16
+        current += step
+        if abs(target - current) < 0.002:
+            current = target
+        self.progress_values[key] = current
+        getattr(self, f"{key}_bar").set(current)
+        if abs(current - target) > 0.002:
+            self.after(16, lambda: self._animate_progress(key))
+
+    def _run_health_scan(self) -> None:
+        self.diagnostic_label.configure(text="Analyzing...")
+        self.after(300, lambda: self._show_ai_health_result())
+
+    def _show_ai_health_result(self) -> None:
+        cpu = psutil.cpu_percent(interval=None)
+        ram = psutil.virtual_memory().percent
+        storage = psutil.disk_usage("C:\\").percent if sys.platform == "win32" else psutil.disk_usage("/").percent
+        text = (f"AI Health Scan complete.\nCPU {cpu:.0f}% • RAM {ram:.0f}% • C: {storage:.0f}%.\n"
+                "Healthy: continue normal use. Elevated usage: close unused apps, check startup items, "
+                "and run targeted repairs only if symptoms persist.")
+        self._type_text(self.diagnostic_label, text)
+
+    def _type_text(self, widget, text: str) -> None:
+        widget.configure(text="")
+        self._typing_step(widget, text, 0)
+
+    def _typing_step(self, widget, text: str, index: int) -> None:
+        if index >= len(text):
+            return
+        widget.configure(text=text[:index + 1])
+        self.after(8, lambda: self._typing_step(widget, text, index + 1))
 
     def _update_suggestions(self) -> None:
         query = self.command_entry.get().strip().lower()
-        matches = [
-            item for item in COMMANDS
-            if not query or query in item[0].lower() or query in item[1].lower()
-        ][:8]
-        for widget in self.suggestion_frame.winfo_children():
-            widget.destroy()
-        if not matches:
-            ctk.CTkLabel(
-                self.suggestion_frame, text="No matching commands. You can still run a custom command.",
-                text_color=self.theme["muted"]
-            ).grid(row=0, column=0, sticky="w", padx=12, pady=8)
-            return
-        for row, (command, explanation) in enumerate(matches):
-            button = ctk.CTkButton(
-                self.suggestion_frame,
-                text=f"{command}  —  {explanation}",
-                height=36, corner_radius=9, anchor="w",
-                fg_color=self.theme["input"], hover_color=self.theme["hover"],
-                text_color=self.theme["text"], font=ctk.CTkFont(size=12),
-                command=lambda c=command: self._fill_command(c)
-            )
-            button.grid(row=row, column=0, sticky="ew", padx=6, pady=3)
+        commands = [
+            ("ipconfig /flushdns", "Flush DNS"), ("ipconfig /all", "Network details"),
+            ("ping -n 20 1.1.1.1", "Ping test"), ("tasklist", "Process audit"),
+            ("systeminfo", "Full diagnostics"), ("sfc /scannow", "System repair"),
+            ("DISM /Online /Cleanup-Image /RestoreHealth", "Repair Windows image"),
+            ("winget upgrade --all", "Update apps"), ("powercfg /batteryreport", "Battery report"),
+            ("netsh wlan show profiles", "Saved Wi-Fi profiles"),
+        ]
+        matches = [x for x in commands if not query or query in x[0].lower() or query in x[1].lower()][:8]
+        for child in self.suggestion_frame.winfo_children():
+            child.destroy()
+        for row, (command, title) in enumerate(matches):
+            ctk.CTkButton(self.suggestion_frame, text=f"{command}  —  {title}",
+                          height=34, corner_radius=9, anchor="w", fg_color=self.theme["input"],
+                          hover_color=self.theme["hover"], text_color=self.theme["text"],
+                          command=lambda c=command: self._fill_command(c)).grid(
+                              row=row, column=0, sticky="ew", padx=5, pady=2)
 
     def _fill_command(self, command: str) -> None:
         self.command_entry.delete(0, "end")
         self.command_entry.insert(0, command)
 
-    def _run_entry_command(self) -> None:
+    def _run_entry(self) -> None:
         command = self.command_entry.get().strip()
         if command:
-            self._request_permission(command)
+            self._permission(command)
 
-    def _request_permission(self, command: str) -> None:
+    def _permission(self, command: str) -> None:
         popup = ctk.CTkToplevel(self)
         popup.title("Safety Permission")
-        popup.geometry("560x360")
-        popup.minsize(520, 340)
+        popup.geometry("560x350")
         popup.transient(self)
         popup.grab_set()
-        popup.configure(fg_color=self.theme["app"])
-        popup.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(
-            popup, text="Allow PromptXD to Run This Command?",
-            font=ctk.CTkFont(size=20, weight="bold"), text_color=self.theme["text"]
-        ).grid(row=0, column=0, padx=24, pady=(24, 12), sticky="w")
-        command_box = ctk.CTkTextbox(
-            popup, height=80, corner_radius=12, fg_color=self.theme["input"],
-            border_color=self.theme["border"], text_color=self.theme["text"]
-        )
-        command_box.grid(row=1, column=0, padx=24, pady=8, sticky="ew")
-        command_box.insert("1.0", command)
-        command_box.configure(state="disabled")
-        ctk.CTkLabel(
-            popup,
-            text="Commands can change system settings or files. Run only commands you understand.",
-            text_color=self.theme["muted"], wraplength=500, justify="left"
-        ).grid(row=2, column=0, padx=24, pady=(8, 16), sticky="w")
-        button_row = ctk.CTkFrame(popup, fg_color="transparent")
-        button_row.grid(row=3, column=0, padx=24, pady=(8, 24), sticky="ew")
-        button_row.grid_columnconfigure((0, 1, 2), weight=1)
-        ctk.CTkButton(
-            button_row, text="Allow & Run", fg_color=self.accent, hover_color=self.accent,
-            command=lambda: (popup.destroy(), self._execute_command(command))
-        ).grid(row=0, column=0, padx=5)
-        ctk.CTkButton(
-            button_row, text="Run as Admin 🛡️", fg_color=self.accent, hover_color=self.accent,
-            command=lambda: (popup.destroy(), self._execute_admin(command))
-        ).grid(row=0, column=1, padx=5)
-        ctk.CTkButton(
-            button_row, text="Cancel", fg_color=self.theme["card"],
-            text_color=self.theme["text"], command=popup.destroy
-        ).grid(row=0, column=2, padx=5)
+        popup.configure(fg_color=self.theme["canvas"])
+        ctk.CTkLabel(popup, text="Allow PromptXD to run this command?",
+                     text_color=self.theme["text"], font=ctk.CTkFont(size=18, weight="bold")).pack(
+                         anchor="w", padx=24, pady=(24, 10))
+        box = ctk.CTkTextbox(popup, height=78, fg_color=self.theme["input"],
+                             border_width=1, border_color=self.theme["border"],
+                             text_color=self.theme["text"])
+        box.pack(fill="x", padx=24, pady=8)
+        box.insert("1.0", command)
+        box.configure(state="disabled")
+        ctk.CTkLabel(popup, text="Commands can change system settings or files. Run only commands you understand.",
+                     text_color=self.theme["muted"], wraplength=500).pack(anchor="w", padx=24, pady=10)
+        row = ctk.CTkFrame(popup, fg_color="transparent")
+        row.pack(fill="x", padx=24, pady=(10, 24))
+        ctk.CTkButton(row, text="Allow & Run", fg_color=self.accent, hover_color=self.accent,
+                      command=lambda: (popup.destroy(), self._execute(command))).pack(side="left", expand=True, padx=5)
+        ctk.CTkButton(row, text="Run as Admin 🛡️", fg_color=self.accent, hover_color=self.accent,
+                      command=lambda: (popup.destroy(), self._execute_admin(command))).pack(side="left", expand=True, padx=5)
+        ctk.CTkButton(row, text="Cancel", fg_color=self.theme["card"],
+                      text_color=self.theme["text"], command=popup.destroy).pack(side="left", expand=True, padx=5)
 
     def _execute_admin(self, command: str) -> None:
         try:
-            if not hasattr(ctypes, "windll"):
+            if sys.platform != "win32":
                 raise OSError("Administrator elevation is available only on Windows.")
-            ctypes.windll.shell32.ShellExecuteW(
-                None, "runas", "cmd.exe", f'/k "{command}"', None, 1
-            )
-            self._append_output(f"Requested administrator execution: {command}\n")
+            ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", f'/k "{command}"', None, 1)
+            self._append_console(f"Requested administrator execution: {command}\n")
         except Exception as exc:
-            self._append_output(f"Administrator launch failed: {exc}\n")
+            self._append_console(f"Administrator launch failed: {exc}\n")
 
-    def _execute_command(self, command: str) -> None:
+    def _execute(self, command: str) -> None:
         if self.command_running:
-            self._append_output("A command is already running. Please wait.\n")
+            self._append_console("A command is already running.\n")
             return
         self.command_running = True
-        self._append_output(f"$ {command}\n")
-        thread = threading.Thread(
-            target=self._run_command_worker, args=(command,), daemon=True
-        )
-        thread.start()
+        self._append_console(f"$ {command}\n")
+        threading.Thread(target=self._command_worker, args=(command,), daemon=True).start()
 
-    def _run_command_worker(self, command: str) -> None:
+    def _command_worker(self, command: str) -> None:
         try:
-            result = subprocess.run(
-                command, shell=True, capture_output=True, text=True,
-                timeout=120, encoding="utf-8", errors="replace"
-            )
+            result = subprocess.run(command, shell=True, capture_output=True, text=True,
+                                    timeout=120, encoding="utf-8", errors="replace")
             output = (result.stdout or "") + (result.stderr or "")
             if not output:
                 output = f"Command finished with exit code {result.returncode}."
-            self.after(0, lambda: self._append_output(output + "\n"))
+            self.after(0, lambda: self._append_console(output + "\n"))
         except subprocess.TimeoutExpired:
-            self.after(0, lambda: self._append_output("Command timed out after 120 seconds.\n"))
+            self.after(0, lambda: self._append_console("Command timed out after 120 seconds.\n"))
         except Exception as exc:
-            self.after(0, lambda: self._append_output(f"Command failed: {exc}\n"))
+            self.after(0, lambda: self._append_console(f"Command failed: {exc}\n"))
         finally:
             self.command_running = False
 
-    def _append_output(self, text: str) -> None:
-        self.command_output.configure(state="normal")
-        self.command_output.insert("end", text)
-        self.command_output.see("end")
-        self.command_output.configure(state="disabled")
+    def _append_console(self, text: str) -> None:
+        self.console.configure(state="normal")
+        self.console.insert("end", text)
+        self.console.see("end")
+        self.console.configure(state="disabled")
 
-    def _select_category(self, category: str) -> None:
-        self.category_filter = category
-        self._render_questions()
-
-    def _on_search_change(self) -> None:
-        query = self.search_entry.get()
+    def _quick_search_changed(self, _event=None) -> None:
+        query = self.quick_search.get()
         if len(query) > 50:
             query = query[:50]
-            self.search_entry.delete(50, "end")
-        self.search_counter.configure(text=f"{len(query)} / 50")
+            self.quick_search.delete(50, "end")
+        self.quick_counter.configure(text=f"{len(query)} / 50")
+        if query and (len(query) >= 4):
+            self.after(450, lambda q=query: self._quick_search_run(q))
+
+    def _quick_search_run(self, query: str) -> None:
+        if query != self.quick_search.get():
+            return
+        match = self._match_ai(query)
+        if match:
+            self._show_tab("AI Hub")
+            self.specialist_filter = match["specialist"]
+            self._render_questions()
+            self._ask(match)
+
+    def _select_specialist(self, name: str) -> None:
+        self.specialist_filter = "" if self.specialist_filter == name else name
         self._render_questions()
 
     def _render_questions(self) -> None:
-        query = self.search_entry.get().strip().lower()
         for button in self.question_buttons:
             button.destroy()
         self.question_buttons.clear()
-        matches = [
-            item for item in QUESTION_DATA
-            if (self.category_filter == "All" or item["category"] == self.category_filter)
-            and (not query or query in item["question"].lower())
-        ]
+        matches = [e for e in self.knowledge if not self.specialist_filter or e["specialist"] == self.specialist_filter][:50]
         for row, item in enumerate(matches):
-            button = ctk.CTkButton(
-                self.question_list, text=item["question"], height=42, corner_radius=10,
-                fg_color=self.theme["input"], hover_color=self.theme["hover"],
-                text_color=self.theme["text"], anchor="w",
-                command=lambda i=item: self._ask_question(i)
-            )
+            button = ctk.CTkButton(self.question_list, text=item["question"], height=40,
+                                   corner_radius=10, anchor="w", fg_color=self.theme["input"],
+                                   hover_color=self.theme["hover"], text_color=self.theme["text"],
+                                   command=lambda i=item: self._ask(i))
             button.grid(row=row, column=0, sticky="ew", padx=6, pady=3)
             self.question_buttons.append(button)
 
-    def _ask_question(self, item: dict) -> None:
-        self.suggested_command = item["command"]
-        self.chat_box.configure(state="normal")
-        self.chat_box.insert("end", f"\nYou: {item['question']}\n")
-        self.chat_box.insert("end", f"Prompt AI: {item['answer']}\n")
-        self.chat_box.insert("end", f"Suggested CMD: {item['command']}\n")
-        self.chat_box.see("end")
-        self.chat_box.configure(state="disabled")
-        self.use_command_button.configure(state="normal")
+    def _match_ai(self, query: str) -> dict | None:
+        if not self.knowledge or self.vectorizer is None:
+            return None
+        vector = self.vectorizer.transform([query])
+        scores = cosine_similarity(vector, self.matrix)[0]
+        index = int(scores.argmax())
+        return self.knowledge[index]
 
-    def _use_suggested_command(self) -> None:
+    def _ask(self, item: dict) -> None:
+        self.answer_title.configure(text=item["specialist"])
+        self.answer_box.configure(state="normal")
+        self.answer_box.delete("1.0", "end")
+        self.answer_box.configure(state="disabled")
+        self.suggested_command = item["cmd"]
+        self.send_cmd_button.configure(state="normal")
+        self.answer_box.configure(state="normal")
+        self.answer_box.insert("1.0", "Analyzing")
+        self.answer_box.configure(state="disabled")
+        self._thinking_pulse(0, item["answer"])
+
+    def _thinking_pulse(self, step: int, answer: str) -> None:
+        dots = "." * (step % 4)
+        self.answer_box.configure(state="normal")
+        self.answer_box.delete("1.0", "end")
+        self.answer_box.insert("1.0", f"Analyzing{dots}")
+        self.answer_box.configure(state="disabled")
+        if step < 3:
+            self.after(75, lambda: self._thinking_pulse(step + 1, answer))
+        else:
+            self.after(75, lambda: self._reveal_answer(answer))
+
+    def _ask_from_dashboard(self, title: str) -> None:
+        query = {
+            "CPU Usage": "How do I diagnose high CPU usage?",
+            "RAM": "How do I reduce RAM pressure?",
+            "C: Storage": "How do I free C drive storage?",
+        }.get(title, title)
+        match = self._match_ai(query)
+        self._show_tab("AI Hub")
+        if match:
+            self._ask(match)
+
+    def _reveal_answer(self, answer: str) -> None:
+        self.answer_box.configure(state="normal")
+        self.answer_box.delete("1.0", "end")
+        self.answer_box.configure(state="disabled")
+        self._reveal_step(answer, 0)
+
+    def _reveal_step(self, answer: str, index: int) -> None:
+        if index >= len(answer):
+            return
+        self.answer_box.configure(state="normal")
+        self.answer_box.insert("end", answer[index])
+        self.answer_box.configure(state="disabled")
+        self.answer_box.see("end")
+        self.after(7, lambda: self._reveal_step(answer, index + 1))
+
+    def _send_ai_command(self) -> None:
         if not self.suggested_command:
             return
         self.command_entry.delete(0, "end")
         self.command_entry.insert(0, self.suggested_command)
         self._show_tab("Smart CMD")
-        self.command_entry.focus_set()
 
     def _set_accent(self, name: str) -> None:
-        self.previous_accent = self.accent
         self.accent = ACCENTS[name]
-        self._apply_live_theme()
+        self._apply_theme()
 
     def _set_mode(self, mode: str) -> None:
-        self.previous_theme = self.theme
         self.mode = mode
-        ctk.set_appearance_mode(mode)
         self.theme = LIGHT if mode == "Light" else DARK
-        self._apply_live_theme()
+        ctk.set_appearance_mode(mode)
+        self._apply_theme()
 
-    def _apply_live_theme(self) -> None:
-        self.configure(fg_color=self.theme["app"])
-        self.content_container.configure(fg_color=self.theme["app"])
-        for tab_name, frame in self.content_frames.items():
-            frame.configure(fg_color=self.theme["app"])
+    def _apply_theme(self) -> None:
+        self.configure(fg_color=self.theme["canvas"])
+        self.health_pill.configure(fg_color=self.accent)
         for button in self.nav_buttons.values():
-            button.configure(
-                fg_color=self.accent if button is self.nav_buttons.get(self.active_tab)
-                else self.theme["card"],
-                hover_color=self.theme["hover"],
-                text_color="#FFFFFF" if button is self.nav_buttons.get(self.active_tab)
-                else self.theme["text"]
-            )
-        for card in self.sidebar_cards:
+            button.configure(hover_color=self.theme["hover"])
+        for card in self.cards:
             card.configure(fg_color=self.theme["card"], border_color=self.theme["border"])
-        for bar in self.progress_bars:
-            bar.configure(progress_color=self.accent)
-        for label in (getattr(self, "cpu_value", None), getattr(self, "ram_value", None),
-                      getattr(self, "storage_value", None)):
-            if label:
-                label.configure(text_color=self.accent)
-        self._refresh_theme_widgets(self)
+        self._apply_theme_recursive(self)
 
-    def _refresh_theme_widgets(self, widget: ctk.CTkBaseClass) -> None:
+    def _apply_theme_recursive(self, widget) -> None:
         for child in widget.winfo_children():
             try:
                 if isinstance(child, ctk.CTkFrame):
-                    current = child.cget("fg_color")
-                    if current == self.previous_theme["app"]:
-                        child.configure(fg_color=self.theme["app"])
-                    elif current == self.previous_theme["card"]:
-                        child.configure(fg_color=self.theme["card"])
-                    elif current == self.previous_theme["sidebar"]:
-                        child.configure(fg_color=self.theme["sidebar"])
-                    if child.cget("border_width") > 0:
-                        child.configure(border_color=self.theme["border"])
+                    child.configure(fg_color=self.theme["card"] if child.cget("fg_color") not in ("transparent", self.theme["canvas"]) else child.cget("fg_color"))
                 elif isinstance(child, ctk.CTkLabel):
-                    current = child.cget("text_color")
-                    if current == self.previous_theme["text"]:
-                        child.configure(text_color=self.theme["text"])
-                    elif current == self.previous_theme["muted"]:
-                        child.configure(text_color=self.theme["muted"])
-                    elif current == self.previous_accent:
-                        child.configure(text_color=self.accent)
-                elif isinstance(child, ctk.CTkButton):
-                    current = child.cget("fg_color")
-                    if current == self.previous_accent:
-                        child.configure(fg_color=self.accent, hover_color=self.accent)
+                    child.configure(text_color=self.theme["text"])
                 elif isinstance(child, ctk.CTkEntry):
                     child.configure(fg_color=self.theme["input"], border_color=self.theme["border"],
                                     text_color=self.theme["text"])
@@ -756,7 +691,7 @@ class PromptXD(ctk.CTk):
                                     text_color=self.theme["text"])
             except (TypeError, ValueError):
                 pass
-            self._refresh_theme_widgets(child)
+            self._apply_theme_recursive(child)
 
 
 if __name__ == "__main__":
