@@ -24,11 +24,14 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      - name: Generate icon assets
+        run: python make_icon.py
+
       - name: Generate knowledge base
         run: python generate_kb.py
 
       - name: Build PromptXD executable
-        run: pyinstaller --noconfirm --onefile --windowed --collect-all customtkinter --collect-all sklearn --add-data "knowledge_base.json;." --name PromptXD main.py
+        run: pyinstaller --noconfirm --onefile --windowed --icon=promptxd.ico --collect-all customtkinter --collect-all sklearn --collect-all matplotlib --add-data "knowledge_base.json;." --add-data "promptxd_logo.png;." --add-data "promptxd.ico;." --name PromptXD main.py
 
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4

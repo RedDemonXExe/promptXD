@@ -3,3 +3,6 @@ psutil
 numpy
 scipy
 scikit-learn
+matplotlib
+pillow
+requests
